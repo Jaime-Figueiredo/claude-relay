@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Claude</title>
+<style>
+  /* Plain ES5 + flexbox on purpose: the target is an old Android 7 WebView at 1024x600. */
+  html, body { margin: 0; height: 100%; background: #0b0b0b; color: #eee; overflow: hidden;
+    font-family: Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-user-select: none; user-select: none; }
+  #app { height: 100%; display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column; }
+  .hide { display: none !important; }
+  .btn { cursor: pointer; }
+
+  /* ---------- status colours (shared) ---------- */
+  .c-working { background: #3d7fd0; }
+  .c-waiting { background: #ffb300; color: #111; }
+  .c-done    { background: #43a047; }
+  .c-idle, .c-stale, .c-ended { background: #555; }
+  .c-offline { background: #b71c1c; }
+  @-webkit-keyframes pulseTab { 0%,100% { background-color: #ffb300; } 50% { background-color: #8a6200; } }
+  @keyframes pulseTab { 0%,100% { background-color: #ffb300; } 50% { background-color: #8a6200; } }
+  @-webkit-keyframes pulseBg { 0%,100% { background-color: #3a2c00; } 50% { background-color: #6b5000; } }
+  @keyframes pulseBg { 0%,100% { background-color: #3a2c00; } 50% { background-color: #6b5000; } }
+
+  /* ---------- tab strip ---------- */
+  #tabbar { display: -webkit-flex; display: flex; -webkit-align-items: flex-end; align-items: flex-end;
+    height: 66px; padding: 8px 6px 0; box-sizing: border-box; -webkit-flex-shrink: 0; flex-shrink: 0; }
+  #tabs { -webkit-flex: 1; flex: 1; min-width: 0; height: 100%; display: -webkit-flex; display: flex;
+    -webkit-align-items: flex-end; align-items: flex-end; }
+  .tab { -webkit-flex: 1 1 0; flex: 1 1 0; min-width: 0; max-width: 250px; height: 48px; margin-right: 4px;
+    border-radius: 10px 10px 0 0; padding: 5px 12px; box-sizing: border-box; overflow: hidden; color: #fff; opacity: .72; }
+  .tab.c-waiting { color: #111; -webkit-animation: pulseTab 1.4s infinite; animation: pulseTab 1.4s infinite; }
+  .tab.sel { height: 58px; opacity: 1; padding-top: 8px; }
+  .tab .nm { font-size: 17px; font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tab .st { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+  .tab.sel .nm { font-size: 19px; }
+  .menuBtn { width: 54px; height: 50px; line-height: 50px; font-size: 28px; text-align: center; color: #999; -webkit-flex-shrink: 0; flex-shrink: 0; }
+
+  /* ---------- detail panel ---------- */
+  #detail { -webkit-flex: 1; flex: 1; min-height: 0; display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column;
+    box-sizing: border-box; padding: 16px 26px; background: #141414; border-top: 10px solid #555;
+    -webkit-transition: background-color .4s; transition: background-color .4s; }
+  #detail.s-working { border-top-color: #3d7fd0; }
+  #detail.s-waiting { border-top-color: #ffb300; -webkit-animation: pulseBg 1.6s infinite; animation: pulseBg 1.6s infinite; }
+  #detail.s-done { border-top-color: #43a047; }
+  #detail.s-offline { border-top-color: #b71c1c; }
+  .v-tabs #detail { border-top: none; } /* the selected tab is the colour bar */
+  .v-tabs #detail.s-waiting { -webkit-animation: pulseBg 1.6s infinite; animation: pulseBg 1.6s infinite; }
+
+  .top { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; }
+  #project { font-size: 22px; color: #aaa; -webkit-flex: 1; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #sid { font-size: 16px; color: #666; margin-left: 8px; }
+  #elapsed { font-size: 22px; color: #aaa; margin-right: 16px; }
+  #pill { font-size: 18px; font-weight: bold; padding: 6px 16px; border-radius: 20px; letter-spacing: 1px; color: #fff; }
+  #pill.c-waiting { color: #111; }
+  .top .menuBtn { margin-left: 10px; width: 44px; height: 40px; line-height: 40px; }
+
+  #action { font-size: 46px; font-weight: bold; margin-top: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #det { font-size: 26px; color: #bbb; margin-top: 4px; min-height: 32px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: "Roboto Mono", monospace; }
+  #message { font-size: 24px; margin-top: 8px; color: #111; background: #ffcf4d; padding: 8px 14px; border-radius: 6px; }
+
+  .middle { display: -webkit-flex; display: flex; -webkit-flex: 1; flex: 1; margin-top: 14px; min-height: 0; }
+  .col { -webkit-flex: 1; flex: 1; min-width: 0; display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column; }
+  .col + .col { margin-left: 26px; }
+  h2 { font-size: 15px; color: #888; text-transform: uppercase; letter-spacing: 2px; margin: 0 0 8px; font-weight: normal; }
+  .bar { height: 14px; background: #333; border-radius: 7px; overflow: hidden; margin-bottom: 4px; }
+  .fill { height: 100%; width: 0; background: #43a047; -webkit-transition: width .5s; transition: width .5s; }
+  #count { font-size: 18px; color: #aaa; margin-bottom: 8px; }
+  ul { list-style: none; margin: 0; padding: 0; overflow: hidden; -webkit-flex: 1; flex: 1; }
+  li { font-size: 20px; padding: 4px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #ccc; }
+  li .ic { display: inline-block; width: 28px; }
+  li.completed { color: #666; text-decoration: line-through; }
+  li.in_progress { color: #fff; font-weight: bold; }
+  #log li { font-size: 18px; color: #999; }
+  #log li:first-child { color: #ddd; }
+  .empty { color: #555; font-size: 18px; }
+  #foot { font-size: 14px; color: #555; margin-top: 6px; }
+  .v-tabs #action { font-size: 40px; }
+
+  /* ---------- grid ---------- */
+  #grid { -webkit-flex: 1; flex: 1; display: -webkit-flex; display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap; padding: 6px; box-sizing: border-box; min-height: 0; }
+  .tile { box-sizing: border-box; padding: 6px; }
+  .in { height: 100%; box-sizing: border-box; background: #181818; border-radius: 10px; border-top: 8px solid #555;
+    padding: 12px 16px; overflow: hidden; display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column; }
+  .tile.s-working .in { border-top-color: #3d7fd0; }
+  .tile.s-waiting .in { border-top-color: #ffb300; -webkit-animation: pulseBg 1.6s infinite; animation: pulseBg 1.6s infinite; }
+  .tile.s-done .in { border-top-color: #43a047; }
+  .thead { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; }
+  .proj { -webkit-flex: 1; flex: 1; font-size: 20px; color: #bbb; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .proj small { color: #666; font-size: 14px; margin-left: 6px; }
+  .pill { font-size: 13px; font-weight: bold; padding: 4px 10px; border-radius: 14px; letter-spacing: 1px; color: #fff; }
+  .pill.c-waiting { color: #111; }
+  .act { font-size: 30px; font-weight: bold; margin-top: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tdet { font-size: 18px; color: #aaa; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: "Roboto Mono", monospace; min-height: 22px; }
+  .msg { font-size: 17px; color: #111; background: #ffcf4d; padding: 5px 10px; border-radius: 5px; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sp { -webkit-flex: 1; flex: 1; }
+  .cur { font-size: 17px; color: #ddd; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 6px; }
+  .tile .bar { height: 10px; margin: 0; }
+  .tfoot { font-size: 14px; color: #888; margin-top: 5px; display: -webkit-flex; display: flex; }
+  .tfoot span:first-child { -webkit-flex: 1; flex: 1; }
+  .n1 .act { font-size: 52px; } .n1 .tdet { font-size: 28px; } .n2 .act { font-size: 38px; }
+  .n7 .act, .n8 .act, .n9 .act { font-size: 22px; } .n7 .tdet, .n8 .tdet, .n9 .tdet { display: none; }
+  #gridMenu { position: fixed; right: 10px; bottom: 8px; background: rgba(40,40,40,.85); border-radius: 10px; }
+  #gridEmpty { position: fixed; top: 45%; width: 100%; text-align: center; font-size: 26px; color: #666; }
+  #offBadge { position: fixed; bottom: 12px; left: 14px; font-size: 15px; background: #b71c1c; padding: 4px 10px; border-radius: 6px; }
+
+  /* ---------- menu overlay ---------- */
+  #menu { position: fixed; left: 0; top: 0; right: 0; bottom: 0; background: rgba(0,0,0,.94); padding: 20px 30px; box-sizing: border-box; overflow-y: auto; }
+  #menu h1 { font-size: 16px; color: #888; text-transform: uppercase; letter-spacing: 2px; margin: 14px 0 10px; font-weight: normal; }
+  #menu h1:first-child { margin-top: 0; }
+  .opt { display: block; font-size: 22px; padding: 13px 18px; margin-bottom: 10px; background: #222; border-radius: 8px; color: #eee; }
+  .opt.sel { background: #1e3a5f; }
+  .opt small { color: #999; font-size: 16px; margin-left: 10px; }
+  .row { display: -webkit-flex; display: flex; }
+  .row .opt { -webkit-flex: 1; flex: 1; text-align: center; margin-right: 10px; }
+  .row .opt:last-child { margin-right: 0; }
+  .hint { color: #888; font-size: 16px; margin: 0 0 12px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="tabbar">
+    <div id="tabs"></div>
+    <div class="menuBtn btn" data-menu="1">☰</div>
+  </div>
+
+  <div id="detail">
+    <div class="top">
+      <div id="project">Claude<span id="sid"></span></div>
+      <div id="elapsed"></div>
+      <div id="pill" class="c-idle">IDLE</div>
+      <div class="menuBtn btn" id="singleMenu" data-menu="1">☰</div>
+    </div>
+    <div id="action">Connecting…</div>
+    <div id="det"></div>
+    <div id="message" class="hide"></div>
+    <div class="middle">
+      <div class="col">
+        <h2>Plan</h2>
+        <div class="bar"><div class="fill" id="barfill"></div></div>
+        <div id="count"></div>
+        <ul id="todos"></ul>
+      </div>
+      <div class="col">
+        <h2>Recent</h2>
+        <ul id="log"></ul>
+      </div>
+    </div>
+    <div id="foot"></div>
+  </div>
+
+  <div id="grid"></div>
+</div>
+<div id="gridEmpty" class="hide">No live Claude sessions</div>
+<div id="gridMenu" class="menuBtn btn hide" data-menu="1">☰</div>
+<div id="offBadge" class="hide">relay offline</div>
+<div id="menu" class="hide"></div>
+
+<script>
+(function () {
+  var POLL_MS = 1000;
+  var STALE_MS = 10 * 60 * 1000;   // "working" but silent for 10 min → NO UPDATES
+  var MAX_TODOS = 9, MAX_LOG = 8, MAX_TILES = 9;
+  var LABEL = { working: 'WORKING', waiting: 'NEEDS YOU', done: 'DONE', idle: 'IDLE', stale: 'NO UPDATES', ended: 'ENDED', offline: 'OFFLINE' };
+  var $ = function (id) { return document.getElementById(id); };
+
+  // ---------- settings: URL > saved on this device > defaults ----------
+  function load(k, d) { try { var v = localStorage.getItem('claudeRelay.' + k); return v === null ? d : v; } catch (e) { return d; } }
+  function save(k, v) { try { localStorage.setItem('claudeRelay.' + k, v); } catch (e) {} }
+  var cfg = { view: load('view', 'tabs'), pick: load('pick', ''), tab: load('tab', ''), follow: load('follow', '1') };
+  (function applyUrl() {
+    var q = (location.search || '').replace(/^\?/, ''), parts = q ? q.split('&') : [], pick = [], i;
+    for (i = 0; i < parts.length; i++) {
+      var kv = parts[i].split('=');
+      if (kv[0] === 'view') cfg.view = decodeURIComponent(kv[1] || '');
+      else if (kv[0] === 'slot' || kv[0] === 'session' || kv[0] === 'project') pick.push(parts[i]);
+    }
+    if (pick.length) { cfg.pick = pick.join('&'); if (!/view=/.test(q)) cfg.view = 'single'; }
+    if (/\/grid\/?$/.test(location.pathname) && !/view=/.test(q)) cfg.view = 'grid';
+    if (cfg.view !== 'tabs' && cfg.view !== 'grid' && cfg.view !== 'single') cfg.view = 'tabs';
+  })();
+  function setCfg(k, v) {
+    cfg[k] = v; save(k, v);
+    // once you choose on screen, drop URL overrides so a reload keeps your choice
+    try { if (location.search || location.pathname !== '/') history.replaceState(null, '', '/'); } catch (e) {}
+  }
+
+  // ---------- state ----------
+  var last = null, clockOffset = 0, failures = 0, prevStatus = {};
+  function now() { return Date.now() + clockOffset; }
+  function live() { return (last && last.sessions) || []; }   // oldest first, from the relay
+  function statusOf(s) { return (s.status === 'working' && now() - s.lastEventAt > STALE_MS) ? 'stale' : s.status; }
+
+  function pickSingle() {
+    var L = live(), m, i, best = null;
+    var p = cfg.pick || '';
+    if ((m = /slot=(\d+)/.exec(p))) return L[parseInt(m[1], 10) - 1] || null;
+    if ((m = /session=([^&]+)/.exec(p))) { m = decodeURIComponent(m[1]); for (i = 0; i < L.length; i++) if (L[i].id.indexOf(m) === 0) return L[i]; return null; }
+    if ((m = /project=([^&]+)/.exec(p))) {
+      m = decodeURIComponent(m[1]).toLowerCase();
+      for (i = 0; i < L.length; i++) if ((L[i].project || '').toLowerCase() === m && (!best || L[i].lastEventAt > best.lastEventAt)) best = L[i];
+      return best;
+    }
+    for (i = 0; i < L.length; i++) if (!best || L[i].lastEventAt > best.lastEventAt) best = L[i];
+    return best;
+  }
+  function selectedTab() {
+    var L = live(), i;
+    for (i = 0; i < L.length; i++) if (L[i].id === cfg.tab) return L[i];
+    return L[0] || null;
+  }
+
+  // ---------- helpers ----------
+  function nameOf(s) { return s.title || s.project || 'session'; }
+  // second label: the project folder when the title is shown, else the short id
+  function subOf(s) { return s.title ? (s.project || '') + ' · #' + s.shortId : '#' + s.shortId; }
+  function esc(t) { var d = document.createElement('div'); d.textContent = t == null ? '' : String(t); return d.innerHTML; }
+  function setText(id, t) { var el = $(id); if (el.textContent !== t) el.textContent = t; }
+  function fmtDur(ms) {
+    if (ms < 0) ms = 0;
+    var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); s = s % 60;
+    return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (s < 10 ? '0' : '') + s;
+  }
+  function ago(t) {
+    var s = Math.round((now() - t) / 1000);
+    return s < 60 ? s + 's' : s < 3600 ? Math.floor(s / 60) + 'm' : Math.floor(s / 3600) + 'h';
+  }
+  function progress(s) {
+    var todos = s.todos || [], done = 0, cur = '', i;
+    for (i = 0; i < todos.length; i++) {
+      if (todos[i].status === 'completed') done++;
+      else if (todos[i].status === 'in_progress' && !cur) cur = todos[i].active;
+    }
+    return { done: done, total: todos.length, cur: cur };
+  }
+  function timer(s) {
+    if (!s.turnStartedAt) return '';
+    return (s.turnEndedAt ? 'took ' : '') + fmtDur((s.turnEndedAt || now()) - s.turnStartedAt);
+  }
+  function fillList(ul, items, emptyText) {
+    var html = '', i;
+    if (!items.length) html = '<li class="empty">' + esc(emptyText) + '</li>';
+    for (i = 0; i < items.length; i++)
+      html += '<li class="' + (items[i].cls || '') + '"><span class="ic">' + (items[i].icon || '') + '</span>' + esc(items[i].text) + '</li>';
+    if (ul._html !== html) { ul.innerHTML = html; ul._html = html; }
+  }
+
+  // ---------- detail panel (tabs + single) ----------
+  function renderDetail(s, emptyAction, emptyDetail) {
+    var d = $('detail');
+    if (failures >= 3) {
+      d.className = 's-offline'; $('pill').className = 'c-offline'; setText('pill', 'OFFLINE');
+      setText('action', 'Relay unreachable'); setText('det', 'retrying…'); $('message').className = 'hide';
+      return;
+    }
+    if (!s) {
+      d.className = 's-idle'; $('pill').className = 'c-idle'; setText('pill', 'IDLE');
+      $('project').firstChild.nodeValue = 'Claude'; setText('sid', ''); setText('elapsed', '');
+      setText('action', emptyAction); setText('det', emptyDetail); $('message').className = 'hide';
+      fillList($('todos'), [], 'No plan yet'); fillList($('log'), [], 'Nothing yet');
+      $('barfill').style.width = '0'; setText('count', ''); setText('foot', '');
+      return;
+    }
+    var st = statusOf(s), p = progress(s), i;
+    d.className = 's-' + st;
+    $('pill').className = 'c-' + st; setText('pill', LABEL[st] || st.toUpperCase());
+    $('project').firstChild.nodeValue = nameOf(s);
+    setText('sid', subOf(s));
+    setText('action', st === 'waiting' ? 'Waiting for you' : s.action);
+    setText('det', s.detail || '');
+    if (s.message) { $('message').className = ''; setText('message', s.message); } else $('message').className = 'hide';
+    var t = timer(s);
+    setText('elapsed', t ? t + ' · ' + s.toolCount + (s.toolCount === 1 ? ' step' : ' steps') : '');
+
+    var todos = s.todos || [], items = [], start = 0;
+    $('barfill').style.width = (p.total ? Math.round(100 * p.done / p.total) : 0) + '%';
+    setText('count', p.total ? p.done + ' of ' + p.total + ' done' : '');
+    for (i = 0; i < todos.length; i++) if (todos[i].status !== 'completed') { start = Math.max(0, i - 2); break; }
+    if (todos.length - start < MAX_TODOS) start = Math.max(0, todos.length - MAX_TODOS);
+    for (i = start; i < todos.length && items.length < MAX_TODOS; i++) {
+      var td = todos[i];
+      items.push({ cls: td.status, icon: td.status === 'completed' ? '✓' : td.status === 'in_progress' ? '▶' : '○',
+        text: td.status === 'in_progress' ? td.active : td.text });
+    }
+    fillList($('todos'), items, 'No plan yet');
+    var log = s.log || [], li = [];
+    for (i = 0; i < log.length && i < MAX_LOG; i++) li.push({ text: ago(log[i].t) + '  ' + log[i].text });
+    fillList($('log'), li, 'Nothing yet');
+
+    var foot = 'last update ' + ago(s.lastEventAt) + ' ago';
+    if (cfg.view === 'single') foot = pickLabel() + ' · ' + foot + ' · ☰ to change';
+    setText('foot', foot);
+  }
+
+  // ---------- tabs ----------
+  function renderTabs() {
+    var L = live(), box = $('tabs'), sel = selectedTab(), i;
+    if (box.children.length !== L.length) {
+      box.innerHTML = '';
+      for (i = 0; i < L.length; i++) {
+        var el = document.createElement('div');
+        el.onclick = function () { setCfg('tab', this.getAttribute('data-id')); render(); };
+        box.appendChild(el);
+      }
+    }
+    for (i = 0; i < L.length; i++) {
+      var s = L[i], st = statusOf(s), p = progress(s), tab = box.children[i];
+      tab.className = 'tab btn c-' + st + (sel && s.id === sel.id ? ' sel' : '');
+      tab.setAttribute('data-id', s.id);
+      var html = '<div class="nm">' + esc(nameOf(s)) + '</div><div class="st">' +
+        (LABEL[st] || st) + (p.total ? ' · ' + p.done + '/' + p.total : '') + ' · ' + esc(s.title ? s.project : '#' + s.shortId) + '</div>';
+      if (tab._html !== html) { tab.innerHTML = html; tab._html = html; }
+    }
+    renderDetail(sel, 'No live sessions', 'Start Claude Code with the hooks installed');
+  }
+
+  // ---------- grid ----------
+  function layout(n) { return n <= 1 ? [1, 1] : n === 2 ? [2, 1] : n <= 4 ? [2, 2] : n <= 6 ? [3, 2] : [3, 3]; }
+  function tileHtml(s) {
+    var st = statusOf(s), p = progress(s);
+    return '<div class="in">' +
+      '<div class="thead"><div class="proj">' + esc(nameOf(s)) + '<small>' + esc(subOf(s)) + '</small></div>' +
+      '<div class="pill c-' + st + '">' + (LABEL[st] || st.toUpperCase()) + '</div></div>' +
+      '<div class="act">' + esc(st === 'waiting' ? 'Waiting for you' : s.action) + '</div>' +
+      '<div class="tdet">' + esc(s.detail) + '</div>' +
+      (s.message ? '<div class="msg">' + esc(s.message) + '</div>' : '') +
+      '<div class="sp"></div>' +
+      (p.cur ? '<div class="cur">▶ ' + esc(p.cur) + '</div>' : '') +
+      (p.total ? '<div class="bar"><div class="fill" style="width:' + Math.round(100 * p.done / p.total) + '%"></div></div>' : '') +
+      '<div class="tfoot"><span>' + (p.total ? p.done + '/' + p.total + ' done' : '') + '</span><span>' + timer(s) + '</span></div></div>';
+  }
+  function renderGrid() {
+    var L = live().slice(0, MAX_TILES), g = $('grid'), lay = layout(L.length), i;
+    $('gridEmpty').className = L.length ? 'hide' : '';
+    g.className = 'n' + L.length;
+    if (g.children.length !== L.length) {
+      g.innerHTML = '';
+      for (i = 0; i < L.length; i++) {
+        var el = document.createElement('div');
+        el.onclick = function () { setCfg('tab', this.getAttribute('data-id')); setCfg('view', 'tabs'); render(); };
+        g.appendChild(el);
+      }
+    }
+    for (i = 0; i < L.length; i++) {
+      var t = g.children[i], s = L[i];
+      t.className = 'tile btn s-' + statusOf(s);
+      t.style.width = (100 / lay[0]) + '%'; t.style.height = (100 / lay[1]) + '%';
+      t.setAttribute('data-id', s.id);
+      var html = tileHtml(s);
+      if (t._html !== html) { t.innerHTML = html; t._html = html; }
+    }
+  }
+
+  // ---------- main render ----------
+  function render() {
+    var v = cfg.view;
+    $('app').className = 'v-' + v;
+    $('tabbar').className = v === 'tabs' ? '' : 'hide';
+    $('detail').style.display = v === 'grid' ? 'none' : '';
+    $('grid').className = v === 'grid' ? '' : 'hide';
+    $('singleMenu').className = v === 'single' ? 'menuBtn btn' : 'hide';
+    $('gridMenu').className = v === 'grid' ? 'menuBtn btn' : 'menuBtn btn hide';
+    $('offBadge').className = (failures >= 3 && v === 'grid') ? '' : 'hide';
+    if (v !== 'grid') $('gridEmpty').className = 'hide';
+
+    if (v === 'tabs') renderTabs();
+    else if (v === 'grid') renderGrid();
+    else renderDetail(pickSingle(), cfg.pick ? 'Nothing here yet' : 'No session yet',
+      cfg.pick ? pickLabel() + ' — tap ☰ to change' : 'Start Claude Code with the hooks installed');
+  }
+
+  // ---------- menu ----------
+  function pickLabel() {
+    var m, p = cfg.pick || '';
+    if (!p) return 'auto (most recent)';
+    if ((m = /slot=(\d+)/.exec(p))) return 'slot ' + m[1];
+    if ((m = /session=([^&]+)/.exec(p))) return 'session #' + decodeURIComponent(m[1]).slice(0, 4);
+    if ((m = /project=([^&]+)/.exec(p))) return 'project ' + decodeURIComponent(m[1]);
+    return p;
+  }
+  function opt(html, selected, onTap) {
+    var d = document.createElement('div');
+    d.className = 'opt btn' + (selected ? ' sel' : '');
+    d.innerHTML = html; d.onclick = onTap;
+    return d;
+  }
+  function section(menu, title) { var h = document.createElement('h1'); h.textContent = title; menu.appendChild(h); }
+  function hint(menu, text) { var h = document.createElement('div'); h.className = 'hint'; h.textContent = text; menu.appendChild(h); }
+  function closeMenu() { $('menu').className = 'hide'; render(); }
+  function openMenu() {
+    var m = $('menu'), L = live(), i, row;
+    m.innerHTML = '';
+    section(m, 'View');
+    row = document.createElement('div'); row.className = 'row'; m.appendChild(row);
+    var views = [['tabs', 'Tabs'], ['grid', 'Grid'], ['single', 'Single']];
+    for (i = 0; i < views.length; i++) (function (v) {
+      row.appendChild(opt(v[1], cfg.view === v[0], function () { setCfg('view', v[0]); render(); openMenu(); }));
+    })(views[i]);
+    hint(m, cfg.view === 'tabs' ? 'Every session as a tab, coloured by status. Tap a tab to see its details.'
+      : cfg.view === 'grid' ? 'Every session as a tile. Tap a tile to open it in tab view.'
+      : 'One session on this screen. Good for using one tablet per session.');
+
+    if (cfg.view === 'tabs') {
+      section(m, 'When a session needs you');
+      row = document.createElement('div'); row.className = 'row'; m.appendChild(row);
+      row.appendChild(opt('Jump to its tab', cfg.follow === '1', function () { setCfg('follow', '1'); openMenu(); }));
+      row.appendChild(opt('Stay where I am', cfg.follow !== '1', function () { setCfg('follow', '0'); openMenu(); }));
+    }
+
+    if (cfg.view === 'single') {
+      section(m, 'Show which session');
+      m.appendChild(opt('Auto <small>whichever was active most recently</small>', !cfg.pick, function () { setCfg('pick', ''); closeMenu(); }));
+      row = document.createElement('div'); row.className = 'row'; m.appendChild(row);
+      for (i = 1; i <= 4; i++) (function (n) {
+        row.appendChild(opt('Slot ' + n, cfg.pick === 'slot=' + n, function () { setCfg('pick', 'slot=' + n); closeMenu(); }));
+      })(i);
+      hint(m, 'Slots = 1st, 2nd, 3rd… live session. Give each tablet a different slot and new sessions spread across them automatically.');
+      for (i = 0; i < L.length; i++) (function (s) {
+        var v = 'session=' + encodeURIComponent(s.id);
+        m.appendChild(opt(esc(nameOf(s)) + ' <small>' + esc(subOf(s)) + ' · ' + esc(LABEL[statusOf(s)] || s.status) + ' · ' + esc(s.action || '') + '</small>',
+          cfg.pick === v, function () { setCfg('pick', v); closeMenu(); }));
+      })(L[i]);
+    }
+    var c = opt('Close', false, closeMenu); c.style.textAlign = 'center'; c.style.background = '#333'; c.style.marginTop = '14px';
+    m.appendChild(c);
+    m.className = '';
+  }
+  var btns = document.querySelectorAll('[data-menu]');
+  for (var b = 0; b < btns.length; b++) btns[b].onclick = function (e) { if (e && e.stopPropagation) e.stopPropagation(); openMenu(); };
+
+  // ---------- polling ----------
+  function afterUpdate() {
+    var L = live(), i;
+    for (i = 0; i < L.length; i++) {
+      var s = L[i];
+      if (cfg.view === 'tabs' && cfg.follow === '1' && s.status === 'waiting' && prevStatus[s.id] && prevStatus[s.id] !== 'waiting')
+        cfg.tab = s.id;  // jump, but don't save it as your choice
+      prevStatus[s.id] = s.status;
+    }
+  }
+  function poll() {
+    var x = new XMLHttpRequest();
+    x.open('GET', '/state?all=1&_=' + Date.now(), true);
+    x.timeout = 4000;
+    x.onreadystatechange = function () {
+      if (x.readyState !== 4) return;
+      if (x.status === 200) {
+        try { last = JSON.parse(x.responseText); clockOffset = last.now - Date.now(); failures = 0; afterUpdate(); }
+        catch (e) { failures++; }
+      } else failures++;
+      render();
+      setTimeout(poll, POLL_MS);
+    };
+    x.send();
+  }
+
+  setInterval(render, 1000);  // keeps timers ticking between polls
+  render();
+  poll();
+})();
+</script>
+</body>
+</html>

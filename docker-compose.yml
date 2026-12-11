@@ -1,0 +1,24 @@
+# Portainer stack. Copy this folder to /opt/claude-relay on the server first
+# (server.js + public/index.html), then paste this into Stacks > Add stack.
+services:
+  claude-relay:
+    image: node:20-alpine
+    container_name: claude-relay
+    restart: unless-stopped
+    user: node
+    working_dir: /app
+    command: ["node", "server.js"]
+    volumes:
+      - /opt/claude-relay:/app:ro
+      - /opt/claude-relay-data:/data   # remembered session names; create it owned by uid 1000
+    environment:
+      - PORT=8787
+      - RELAY_TOKEN=change-me-to-something-long
+      - ACTIVE_WINDOW_HOURS=3
+    ports:
+      - "8787:8787"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8787/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
