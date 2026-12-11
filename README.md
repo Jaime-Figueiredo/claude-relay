@@ -3,6 +3,9 @@
 Claude Code hooks → this relay (on the home server) → a dashboard page on the
 Huawei MediaPad T3 7 (BG2-W09), or any browser.
 
+**Docs:** [docs/RUNNING.md](docs/RUNNING.md) covers running it locally, deploying it, installing the hooks, setting up the tablet and troubleshooting.
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how it works: the event flow, the API, session state and the design decisions.
+
 ## 1. Run the relay (Portainer)
 1. Copy `server.js` and the `public/` folder to `/opt/claude-relay` on the server.
 2. Portainer → Stacks → Add stack → paste `docker-compose.yml`.
@@ -78,7 +81,8 @@ A session counts as "live" until it ends or has been silent for `ACTIVE_WINDOW_H
 ## Privacy
 The relay keeps only short summaries (tool name, file name, Bash description,
 checklist text) in memory. It never stores prompts, file contents or command output.
-The relay drops sessions after 24 h and forgets everything when it restarts.
+The relay drops sessions after 24 h and forgets live state when it restarts. Only session titles
+(`names.json`, kept for 30 days) are saved to disk.
 
 ## Tuning
 - `public/index.html` is re-read on every page load, so you can edit it without restarting the relay.
